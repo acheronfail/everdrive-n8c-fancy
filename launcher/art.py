@@ -28,7 +28,10 @@ def matches(games, tree):
         choices = boxes.get(key(game.stem), [])
         if not choices:
             continue
-        region = 'Japan' if '(J)' in game.stem else 'Europe' if '(E)' in game.stem else 'USA'
+        # Use the organised No-Intro region, with short tags for loose files.
+        tag = re.search(r'\((Japan|Europe|USA|World|J|E|U)(?:, [A-Za-z ]+)*\)', game.stem)
+        region = tag[1] if tag else 'USA'
+        region = {'J': 'Japan', 'E': 'Europe', 'U': 'USA'}.get(region, region)
 
         def score(entry):
             name = entry['path']

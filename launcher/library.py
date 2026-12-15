@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent/'openfirmware/tools/consola/rom')]
 from hacer_rom import PALETA_NES as NES
 import labels
+import identify
 
 UI = [15, 48, 44, 55]
 SIZE = 80, 112
@@ -118,8 +119,10 @@ def display(name):
     return re.sub(r'[^ -_]', '?', ascii_name.upper())
 
 
-def title_of(path):
-    return re.sub(r'\s*\((?:U|J|E|JU|USA|JAPAN|EUROPE|WORLD)\)$', '', display(path.stem)).strip()
+def game_title(info):
+    if info.title:
+        return display(info.title)
+    return re.sub(r'\s*\((?:U|J|E|JU|USA|JAPAN|EUROPE|WORLD)\)$', '', display(info.path.stem)).strip()
 
 
 def validate(cover, path):
@@ -136,16 +139,18 @@ def validate(cover, path):
 
 
 def prepare(args):
-    game, sidecar, cache, profile, bundled = args
+    info, sidecar, cache, profile, bundled = args
+    game = info.path
     art = game.with_suffix('.png')
-    title = title_of(game)
+    title = game_title(info)
+    direction = labels.DIRECTIONS.get(info.destination.as_posix())
     raw = art.read_bytes() if art.is_file() and not profile.get('label') else b''
-    if not raw and bundled and not profile.get('label') and title not in labels.DIRECTIONS:
+    if not raw and bundled and not profile.get('label') and not direction:
         cover = bundled.read_bytes()
         source = 'bundled'
     else:
         source = 'png' if raw else 'label'
-        key = CACHE_VERSION + labels.CACHE_KEY + json.dumps([title, profile], sort_keys=True).encode()
+        key = CACHE_VERSION + labels.CACHE_KEY + json.dumps([title, profile, direction], sort_keys=True).encode()
         saved = cache / hashlib.sha256(key + raw).hexdigest()
         if saved.exists():
             cover = saved.read_bytes()
@@ -154,7 +159,7 @@ def prepare(args):
                 with Image.open(art) as pic:
                     cover = encode(prepare_image(pic, title, profile), profile.get('dither', 0.35))
             else:
-                cover = encode(labels.fallback(title))
+                cover = encode(labels.fallback(title, direction))
             saved.write_bytes(cover)
     validate(cover, game)
     sidecar.parent.mkdir(parents=True, exist_ok=True)
@@ -177,17 +182,15 @@ def fat_path(relative):
 
 
 def build(root, out):
-    if not root.is_dir():
-        raise ValueError(f'No games directory at {root}. Set GAMES or put ROMs in games/.')
-    games = sorted((p for p in root.rglob('*') if p.suffix.lower() == '.nes' and p.is_file()
-                    and not any(part.startswith('.') for part in p.relative_to(root).parts)
-                    and not re.fullmatch(r'EDFC|N8OLD|N8NEW|N8B[0-9]{4}',
-                                         p.relative_to(root).parts[0], re.IGNORECASE)),
-                   key=lambda p: (title_of(p), str(p)))
+    entries = sorted(identify.scan(root), key=lambda g: (
+        g.kind != 'Official', game_title(g), str(g.path)))
+    games = [g.path for g in entries]
+    identity, slots = identify.profile(entries)
     folders = {root}
     for p in games:
         folders.update(q for q in p.parents if q.is_relative_to(root))
-    dirs = [root] + sorted(folders - {root}, key=lambda p: str(p).upper())
+    dirs = [root] + sorted(folders - {root}, key=lambda p: (
+        p.relative_to(root).parts[0] != 'Official', str(p).upper()))
     paths = dirs + games
     if not games or len(dirs) > 255 or len(paths) > 1984:
         raise ValueError('Need games, at most 255 directories and 1984 total entries')
@@ -200,9 +203,8 @@ def build(root, out):
         seen.add(ident)
     cache = out / 'cache'
     cache.mkdir(parents=True, exist_ok=True)
-    profiles = {}
-    for path in sorted((ART/'profiles').glob('covers*.json')):
-        profiles.update(json.loads(path.read_text()))
+    config = ART/'profiles/covers.json'
+    profiles = json.loads(config.read_text()) if config.is_file() else {}
     # Most cards have different folders. Use a basename only when unambiguous.
     names = {}
     for path in ART.rglob('*.n8c'):
@@ -210,11 +212,11 @@ def build(root, out):
         names[name] = None if name in names else path
 
     def bundled(p):
-        rel = p.relative_to(root).with_suffix('.n8c')
+        rel = p.with_suffix('.n8c')
         return ART/rel if (ART/rel).is_file() else names.get(rel.name.casefold())
 
-    jobs = [(p, out/'games'/p.relative_to(root).with_suffix('.n8c'), cache,
-             profiles.get(p.relative_to(root).as_posix(), {}), bundled(p)) for p in games]
+    jobs = [(g, out/'games'/g.path.relative_to(root).with_suffix('.n8c'), cache,
+             profiles.get(g.destination.as_posix(), {}), bundled(g.destination)) for g in entries]
     # Remove only obsolete generated links and their compiled cover sidecars.
     wanted = {sidecar.with_suffix('.nes') for _, sidecar, _, _, _ in jobs}
     for link in (out/'games').rglob('*.nes'):
@@ -228,7 +230,9 @@ def build(root, out):
     records = bytearray()
     for i, p in enumerate(paths):
         folder = i < len(dirs)
-        title = 'ROOT' if not i else display(p.name) if folder else title_of(p)
+        info = None if folder else entries[i-len(dirs)]
+        title = 'ROOT' if not i else display(p.name) if folder else game_title(info)
+        badge = identify.KINDS.index(info.kind) if info else 0
         parent = dirs.index(p.parent) if i else 0
         key = re.sub('[^A-Z0-9]', '', title) if not folder else title
         index += bytes([parent]) + key[:31].encode().ljust(31, b'\0')
@@ -236,18 +240,21 @@ def build(root, out):
         text = b''.join(pad(line, 16) for line in lines).ljust(64, b' ')
         tag = re.search(r'\((U|J|E|JU|USA|JAPAN|EUROPE|WORLD)\)', display(p.name))
         region = {'U':'USA', 'J':'JAPAN', 'E':'EUROPE', 'JU':'JP + US'}.get(tag[1], tag[1]) if tag else ''
+        if info and (match := identify.REGION.search(info.release)):
+            region = display(match[0].strip(' ()')).replace('JAPAN, USA', 'JP + US')
         cover = bytes(2320) if folder else (out/'games'/p.relative_to(root).with_suffix('.n8c')).read_bytes()
         components = fat_path(p.relative_to(root))
         meta = text + pad('NES' + (' / ' + region if region else ''), 16) + cover[:80] + components
         label = display(p.name) if i else "LIBRARY"
         if len(label) > 24:
             label = label[:21] + '...'
-        records += meta.ljust(480, b'\0') + pad(label, 32) + cover[80:].ljust(2560, b'\0')
-    identity = hashlib.sha256(b'\0'.join(str(p.relative_to(root)).encode() for p in paths)).digest()[:4]
+        records += meta.ljust(480, b'\0') + pad(label, 24) + bytes([badge]) + bytes(7) + cover[80:].ljust(2560, b'\0')
+    # An 8-sector table maps transient catalogue IDs to battery-backed slots.
+    table = b''.join(struct.pack('<H', slot) for slot in [0]*len(dirs)+slots)
     sectors = (len(index)+511)//512
-    header = struct.pack('<4sHBB4s', b'N8L1', len(paths), len(dirs), sectors, identity)
+    header = struct.pack('<4sHBB4s', b'N8L2', len(paths), len(dirs), sectors, identity)
     dest = out/'LIBRARY.BIN'
-    dest.with_suffix('.tmp').write_bytes(header.ljust(512,b'\0') + index.ljust(sectors*512,b'\0') + records)
+    dest.with_suffix('.tmp').write_bytes(header.ljust(512,b'\0') + table.ljust(4096, b'\0') + index.ljust(sectors*512,b'\0') + records)
     dest.with_suffix('.tmp').replace(dest)
     print(f'{len(games)} games, {len(dirs)} folders. Covers by source',
           {k: sources.count(k) for k in ('png', 'bundled', 'label')})

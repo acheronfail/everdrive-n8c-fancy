@@ -15,7 +15,7 @@ class InstallTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.card = Path(tmp.name)
         self.device = self.card.stat().st_dev
-        self.files = {'OS.BIN': b'new', 'MAPS/255.RBF': b'mapper', 'LIBRARY.BIN': b'N8L1'}
+        self.files = {'OS.BIN': b'new', 'MAPS/255.RBF': b'mapper', 'LIBRARY.BIN': b'N8L2'}
         (self.card/'GAME.NES').write_bytes(b'game')
         install.populate(self.card/'EDFC', {'OS.BIN': b'old', 'SAVE/GAME.sav': b'save',
                                           'STATES/GAME.sst': b'state'})

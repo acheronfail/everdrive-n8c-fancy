@@ -56,6 +56,7 @@ screenshot *buttons: build
 test: build
     "$PYTHON" -I launcher/run.py test
     "$PYTHON" -I tools/test_install.py
+    "$PYTHON" -I tools/test_library.py
 
 # Assemble build/EDFC using verified FPGA files. No card writes.
 package: build
@@ -76,3 +77,15 @@ demo: launcher
     "$PYTHON" -I -c 'import sys, pathlib; sys.path.insert(0, "openfirmware/tools/consola/rom"); import hacer_rom; pathlib.Path("build/demo/Calibration.nes").write_bytes(hacer_rom.rom())'
     make -C launcher library GAMES=../build/demo
     "$PYTHON" -I launcher/run.py screenshot
+
+# Identify the library by checksum and write build/identification.csv.
+identify:
+    "$PYTHON" -I tools/organise.py identify "$GAMES"
+
+# Preview database names and category directories in build/organisation.csv.
+organise:
+    "$PYTHON" -I tools/organise.py organise "$GAMES"
+
+# Move games and sidecars after checking for collisions, then verify each ROM.
+organise-apply:
+    "$PYTHON" -I tools/organise.py apply "$GAMES"

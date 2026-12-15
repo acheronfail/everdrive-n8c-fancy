@@ -7,6 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'launcher'))
 import library
+import identify
 
 
 def decode(cover):
@@ -34,17 +35,18 @@ def main():
     gallery = ROOT/'build/gallery'
     build = ROOT/'launcher/build'
     data = (build/'LIBRARY.BIN').read_bytes()
-    start = (1 + data[7])*512
+    start = (9 + data[7])*512
     count = int.from_bytes(data[4:6], 'little')
-    files = {library.fat_path(p.relative_to(build/'games').with_suffix('.nes')).rstrip(b'\0'): p
-             for p in (build/'games').rglob('*.n8c')}
+    files = {library.fat_path(g.path.relative_to(build/'games')).rstrip(b'\0'): g
+             for g in identify.scan(build/'games')}
     for i in range(data[6], count):
         record = data[start+3072*i:start+3072*(i+1)]
         name = record[160:480].rstrip(b'\0')
-        src = files[name]
+        game = files[name]
+        src = game.path.with_suffix('.n8c')
         cover = src.read_bytes()
         library.validate(cover, src)
-        dest = library.ART/src.relative_to(build/'games')
+        dest = library.ART/game.destination.with_suffix('.n8c')
         if cover != record[80:160]+record[512:2752]:
             sys.exit(f'Catalogue mismatch for {src}')
         if action == 'gallery':

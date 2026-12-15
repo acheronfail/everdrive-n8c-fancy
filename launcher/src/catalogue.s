@@ -1,8 +1,8 @@
-; LIBRARY.BIN: one header sector, packed 32-byte keys, six sectors per entry.
+; LIBRARY.BIN: one header sector, eight profile map sectors, packed 32-byte keys, six sectors per entry.
 ; Only the index occupies the game's PRG RAM, after pending saves are flushed.
 .segment "RODATA"
 filename: .byte "LIBRARY BIN"
-magic: .byte "N8L1"
+magic: .byte "N8L2"
 .segment "CODE"
 next_sector:
     inc sd_lba
@@ -71,9 +71,10 @@ load_library:
     jne @bad
     copy current, total
     jsr record_offset
-    sec
-    lda value
-    adc needed
+    clc
+    lda needed
+    adc #9
+    adc value
     sta value
     bcc :+
     inc value+1
@@ -121,6 +122,31 @@ load_library:
     cpx #$ff
     bne @copy
     copia4 sd_lba, arch_lba
+    ; Bank 8's overlay window is idle during browsing. Game overlays
+    ; replace this lookup table only after the last selection is recorded.
+    setptr sd_ptr, SLOTS
+@map:
+    jsr next_sector
+    jsr sd_leer_sector
+    jcs @bad
+    inc sd_ptr+1
+    inc sd_ptr+1
+    lda sd_ptr+1
+    cmp #$80
+    bne @map
+    zero16 LAST
+    zero16 index
+    lda folders
+    sta index
+@restore:
+    jsr profile_slot
+    bcs @bad
+    cmp16 slot, LAST_SLOT
+    bne :+
+    copy LAST, index
+:   inc16 index
+    cmp16 index, total
+    bcc @restore
     setptr sd_ptr, $6000
     lda #0
     sta i
@@ -171,10 +197,41 @@ lookup:
     sta entry
     rts
 
-star_bit:
-    lda index+1
-    sta j
+; index -> slot, with bank 8 selected. Only game IDs have a valid slot.
+profile_slot:
     lda index
+    asl
+    sta slot_ptr
+    lda index+1
+    rol
+    ora #>SLOTS
+    sta slot_ptr+1
+    ldy #0
+    lda (slot_ptr),y
+    sta slot
+    iny
+    lda (slot_ptr),y
+    sta slot+1
+    ora slot
+    beq @bad
+    lda slot+1
+    cmp #7
+    bcc @done
+    bne @bad
+    lda slot
+    cmp #$c0
+@done:
+    rts
+@bad:
+    sec
+    rts
+
+star_bit:
+    jsr banco_marca
+    jsr profile_slot
+    lda slot+1
+    sta j
+    lda slot
     lsr j
     ror
     lsr j
@@ -182,7 +239,7 @@ star_bit:
     lsr j
     ror
     tay
-    lda index
+    lda slot
     and #7
     tax
     lda masks,x
@@ -510,11 +567,13 @@ launch:
 :   jmp @component
 @go:
     jsr banco_marca
-    copy oldlast, LAST
-    copy LAST, current
+    copy index, current
+    jsr profile_slot
+    copy oldlast, LAST_SLOT
+    copy LAST_SLOT, slot
     jsr lanzar
     jsr banco_marca
-    copy LAST, oldlast
+    copy LAST_SLOT, oldlast
     lda l_error
     jmp failed
 missing:

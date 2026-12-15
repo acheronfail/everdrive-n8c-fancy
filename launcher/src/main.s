@@ -42,7 +42,8 @@ FILES=3
 ; NES only. After pending saves/disks have been processed the FDS patch list
 ; is idle. Battery bank 8, separate from save markers, cheats and overlays.
 PROFILE=$6300
-LAST=PROFILE+6
+LAST_SLOT=PROFILE+6
+SLOTS=$7000
 STARS=PROFILE+8
 
 .segment "ZEROPAGE"
@@ -80,6 +81,9 @@ row: .res 1
 column: .res 1
 value: .res 2
 oldlast: .res 2
+LAST: .res 2
+slot: .res 2
+slot_ptr: .res 2
 repeat: .res 1
 .segment "GRANDE"
 screen: .res 1024

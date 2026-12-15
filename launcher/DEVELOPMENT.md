@@ -11,7 +11,7 @@ override `/usr/bin/python3`. The emulator builds a private FAT32 image
 and starts the CPU at the BIOS handoff. It uses dummy FPGA files and
 simulates a reset when the game takes over. The package and install
 commands always use the pinned release mappers. The original launcher
-ran on an N8 clone. The updated search screens and cover set have only
+ran on an N8 clone. The updated search screens, classification and cover set have only
 been tested in the emulator.
 
 ```sh
@@ -35,7 +35,7 @@ just test
 
 Find shows four matches while typing. Press Start to browse eight at a
 time, or press it with a blank query to browse the entire library. Titles
-beginning with the query come first. Each group keeps catalogue order.
+beginning with the query come first. Within each group, official matches come first, then the remaining games. Each section is alphabetical.
 The counter shows the highlighted game's position and the total number
 of matches. The list remembers your place until the query changes or you
 leave Find. The emulator test saves `launcher/build/search.png` and `launcher/build/results.png`.
@@ -44,15 +44,29 @@ The first launch shows Play. After a successful handoff the last game
 appears first with Replay. Battery-backed RAM holds the favourites bitset,
 last game and a catalogue fingerprint. The window stores only this 256-byte
 profile in `launcher/build/profile.bin` on exit. Tests and screenshots start fresh.
-Adding, renaming or removing games changes the fingerprint and resets
-the profile. Replacing artwork preserves it.
+N8L2 assigns slots in full-file SHA-256 order, starting at one. The
+fingerprint covers the sorted checksums, including duplicate copies.
+Moving or renaming games and replacing artwork preserve the profile.
+Identical copies have separate slots ordered by filename and then path.
+Reordering those copies can swap which copy has a favourite or replay.
+Changing the ROM set or upgrading directly from N8L1 starts a new profile.
+
+N8L2 stores 2,048 little-endian slot entries after the 512-byte header.
+During browsing this table lives at $7000 in bank 8. It stays available
+until an overlay takes over at launch. The key table starts at byte
+4,608. Record byte 504 holds the badge number, as defined by
+`identify.KINDS` and `video.s`. A filename can never award the check.
+Always update the launcher and catalogue together.
 
 ## Artwork and indexing
 
 The build uses a matching PNG next to the ROM, a converted cover from
-`artwork/`, or a deterministic pixel label. Matching prefers relative paths
-and falls back to unique basenames. The reviewed label directions and
-explicit replacements for incorrect scans take precedence over bundled files.
+`artwork/`, or a deterministic pixel label. The builder uses the same
+category and release path as `just organise` for covers and both JSON
+profiles, even before moving the ROM. Unknown releases use the current
+filename. A unique basename can also match a bundled cover.
+Reviewed label directions and explicit replacements for incorrect scans
+take precedence over bundled files.
 Keep ROMs and full-size scans in the ignored `games/` directory.
 
 For a custom scan, put `Example.png` next to `Example.nes`. Check the

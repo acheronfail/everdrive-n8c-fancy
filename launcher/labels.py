@@ -55,7 +55,7 @@ def caption(image, title, box, fill=NES[48]):
 # Keep directions for individual ROM variants alongside the optional local art.
 _MAP = Path(__file__).resolve().parents[1] / 'artwork/profiles/labels.json'
 DIRECTIONS = json.loads(_MAP.read_text()) if _MAP.is_file() else {}
-CACHE_KEY = hashlib.sha256(Path(__file__).read_bytes() + json.dumps(DIRECTIONS).encode()).digest()
+CACHE_KEY = hashlib.sha256(Path(__file__).read_bytes()).digest()
 
 # A dark ground, two sky tones, a light source and a foreground highlight.
 THEMES = {
@@ -199,14 +199,14 @@ def space(p, rng, motif):
         p.polygon([(x-16, 80), (x, rng.randint(56, 76)), (x+14, 80)], 1)
 
 
-def fallback(title):
+def fallback(title, direction=None):
     """Produce a label with an exact, lossless palette for each 16px row."""
     rng = random.Random(title)
     scene = rng.choice(('castle', 'city', 'road', 'sky', 'isle', 'temple', 'planet'))
     theme = rng.choice(tuple(THEMES))
     lines = textwrap.wrap(title.replace('_', ' '), 13)[:3]
-    if title in DIRECTIONS:
-        scene, theme, label = DIRECTIONS[title]
+    if direction:
+        scene, theme, label = direction
         lines = label.split('|')
     art = Image.new('L', (80, 112))
     p = ImageDraw.Draw(art)

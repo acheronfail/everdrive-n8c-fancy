@@ -46,7 +46,7 @@ def firmware(catalogue):
         files[p] = (ROOT/'openfirmware/os/build'/p).read_bytes()
     files['OS.BIN'] = (LAUNCHER/'OS.BIN').read_bytes()
     files['LIBRARY.BIN'] = catalogue.read_bytes()
-    if len(files['OS.BIN']) != 57344 or not files['LIBRARY.BIN'].startswith(b'N8L1'):
+    if len(files['OS.BIN']) != 57344 or not files['LIBRARY.BIN'].startswith(b'N8L2'):
         raise ValueError('Unexpected launcher or catalogue format')
     return files
 

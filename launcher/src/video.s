@@ -4,6 +4,11 @@ graphics: .incbin "ui.chr"
 tabs: .byte "PLAYFAVSFINDFILES"
 tab_x: .byte 6,12,18,24
 palette: .byte 15,48,44,55
+; Mirrors identify.KINDS. Shapes distinguish categories even on a monochrome CRT.
+badges: .byte 30,31,97,103,107,110,111
+badge_names:
+    .byte "UNRECOGNISED","OFFICIAL    ","HACK        ","HOMEBREW    "
+    .byte "TRANSLATION ","UNLICENSED  ","PROTOTYPE   "
 .segment "CODE"
 .macro put x0, y0, text
 .local str
@@ -19,6 +24,14 @@ str: .byte text,0
     lda #tile
     sta screen+32*y0+x0
 .endmacro
+badge:
+    ldx record+504
+    cpx #7
+    bcc :+
+    ldx #0
+:   lda badges,x
+    rts
+
 print:
     ldy #0
 :   lda (ptr),y
@@ -295,7 +308,7 @@ compose:
     sta screen+(8+r)*32+14,x
     .endrepeat
     lda record+64,x
-    sta screen+13*32+14,x
+    sta screen+12*32+14,x
     dex
     bpl :-
     copy index, current
@@ -311,6 +324,23 @@ game_unstarred:
     put 16,6,"LIBRARY"
     put 14,19,"SELECT + FAV"
 game_action:
+    jsr badge
+    sta screen+14*32+14
+    txa
+    asl
+    asl
+    sta i
+    asl
+    clc
+    adc i
+    tax
+    ldy #0
+:   lda badge_names,x
+    sta screen+14*32+16,y
+    inx
+    iny
+    cpy #12
+    bne :-
     jsr banco_marca
     stamp 14,16,27
     stamp 15,16,29
@@ -437,7 +467,7 @@ draw_dirs:
     lda #100
     bne @icon
 @file:
-    lda #113
+    jsr badge
 @icon:
     sta (outptr),y
     ldy #3
@@ -617,9 +647,12 @@ result_rows:
 ; Join the card's four padded lines, leaving out file extensions and
 ; preserving word breaks even when the previous line filled all 16 tiles.
 result_title:
+    jsr badge
+    ldy #0
+    sta (outptr),y
     ldx #0
     stx i
-    ldy #1
+    ldy #2
 @char:
     lda record,x
     cmp #' '
@@ -701,12 +734,13 @@ unhighlight:
     ldy #256-(116-32)
 recolour:
     sty i
-    ldy #0
+    ldy #1
     sta (outptr),y
     ldy #26
     txa
     sta (outptr),y
 :   dey
+    cpy #1
     beq :+
     lda (outptr),y
     clc

@@ -121,13 +121,14 @@ def test_results(m, data, ids, keys, start, query):
                 continue
             rec = start + hits[idx]*3072
             label = b' '.join(data[rec+n:rec+n+16].strip() for n in range(0, 64, 16)).strip()
-            if len(label) > 25:
-                label = label[:22] + b'...'
-            label = label.ljust(25)
+            if len(label) > 24:
+                label = label[:21] + b'...'
+            label = label.ljust(24)
+            badge = (30, 31, 97, 103, 107, 110, 111)[data[rec+504]]
             if idx == pos and not live:
-                assert tiles == bytes([27, *(v+84 for v in label), 28])
+                assert tiles == bytes([badge, 27, *(v+84 for v in label), 28])
             else:
-                assert tiles == b' ' + label + b' '
+                assert tiles == bytes([badge, 32]) + label + b' '
         if not live:
             assert m.nt[6*32+19:6*32+30] == f'{pos+1:4} / {len(hits):4}'.encode()
 
@@ -175,7 +176,7 @@ def test_results(m, data, ids, keys, start, query):
 def test(m):
     """Drive only the controller. Check the selected catalogue ID, CHR and mapper."""
     data = (BUILD/'LIBRARY.BIN').read_bytes()
-    start = 512 + 512*data[7]
+    start = 4608 + 512*data[7]
     games = int.from_bytes(data[4:6], 'little') - data[6]
     assert read(m, 'count', 2) == games
     assert read(m, 'current', 2) == data[6]
@@ -190,7 +191,7 @@ def test(m):
     assert read(m, 'count', 2) == 0
     press(m, 'right')
     assert read(m, 'keyboard')
-    keys = data[512:start]
+    keys = data[4608:start]
     ids = range(data[6], games+data[6])
     if all(b'ZZZ' not in keys[i*32+1:i*32+32] for i in ids):
         type_query(m, 'ZZZ')
@@ -217,9 +218,16 @@ def test(m):
     pos = start + target*3072
     # For the original game in the local collection, also prove that both
     # launches actually loaded the PRG and CHR from the corresponding backup.
-    original = BUILD/'games/S/Super Mario Bros. 3 (U).nes'
-    if original.exists() and data[pos+160:pos+480].rstrip(b'\0') == b'S\0SUPER MARIO BROS. 3 (U).NES':
-        m.expected = original.read_bytes()
+    games_root = BUILD/'games'
+    for original in games_root.rglob('*.nes'):
+        path = b'\0'.join(p.upper().encode()[:64] for p in original.relative_to(games_root).parts)
+        if data[pos+160:pos+480].rstrip(b'\0') == path:
+            m.expected = original.read_bytes()
+            break
+    assert m.expected
+    slot = int.from_bytes(data[512+target*2:514+target*2], 'little')
+    assert 0 < slot < 1984
+    assert m.nt[14*32+14] == (30,31,97,103,107,110,111)[data[pos+504]]
     assert m.chr[0x7f740:0x80000] == data[pos+512:pos+512+2240]
     assert m.nt[960:1024] == data[pos+96:pos+160]
     press(m, 'select')
@@ -228,6 +236,8 @@ def test(m):
     capture(m, 'favourites')
     press(m, 'a')
     assert len(m.launches) == 1 and read(m, 'current', 2) == target
+    assert int.from_bytes(m.prgram[0x10306:0x10308], 'little') == slot
+    assert m.prgram[0x10308+slot//8] & (1 << (slot%8))
     assert bytes([17, 4, 15, 11, 0, 24]) in m.nt
     capture(m, 'replay')
     press(m, 'down')
