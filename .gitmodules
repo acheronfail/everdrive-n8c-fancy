@@ -1,0 +1,3 @@
+[submodule "openfirmware"]
+	path = openfirmware
+	url = https://github.com/LuiskAycardi/OpenFirmware-EverDrive-N8-ChinaVersion.git

@@ -1,0 +1,14 @@
+/games/
+/.tools/
+/build/
+/launcher/build/
+__pycache__/
+*.py[cod]
+*.[nN][eE][sS]
+*.[fF][dD][sS]
+*.sav
+*.srm
+*.sst
+*.BIN
+*.RBF
+*.zip
