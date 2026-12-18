@@ -11,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import organise
 import identify
 import art
+import library
+import browse
+import struct
 
 
 class Identification(unittest.TestCase):
@@ -62,6 +65,63 @@ class Identification(unittest.TestCase):
         before, slots = identify.profile([a, b])
         after, moved = identify.profile([replace(b, path=Path('foo/new')), a])
         self.assertEqual((before, slots), (after, moved[::-1]))
+
+
+class Navigation(unittest.TestCase):
+    def test_initials(self):
+        for title, expected in [('SUPER MARIO BROS. 3', 'SMB3'), ('MEGA MAN 2', 'MM2'),
+                                ('LEGEND OF ZELDA, THE', 'LOZ'),
+                                ('DOUBLE DRAGON II - THE REVENGE', 'DD2'),
+                                ('TEENAGE MUTANT NINJA TURTLES', 'TMNT')]:
+            raw = library.search_key(title)
+            self.assertEqual(len(raw), 31)
+            initials = ''.join(chr(c - 128) if c >= 138 else str(c - 128)
+                               for c in raw if c >= 128)
+            self.assertEqual(initials, expected)
+
+    def test_short_titles(self):
+        label = library.list_label('A VERY LONG ADVENTURE GAME III')
+        self.assertEqual(len(label), 24)
+        self.assertTrue(label.endswith('III'))
+
+    def test_browse_metadata(self):
+        game = identify.Game(Path('contra.nes'), '00'*32, 'Official', 'Contra (USA)', 'No-Intro')
+        other = replace(game, release='', kind='Hacks')
+        table, tags = browse.pack([game, other], [1, 1983])
+        a, b = struct.unpack('<HH', table)
+        self.assertEqual((a & 2047, b & 2047), (1, 1983))
+        self.assertTrue(a & 0x8000)
+        self.assertEqual(b >> 11, 9)
+        menus = browse.menus([game, other], tags, [library.search_key(t) for t in ('CONTRA', '123')])
+        self.assertEqual(len(menus), 438)
+        self.assertEqual(struct.unpack_from('<4H', menus, 384), (1, 0, 0, 1))
+
+    def test_display_metadata(self):
+        releases = {name for names in identify.database().values() for name in names}
+        for name, fields in browse.DISPLAY.items():
+            self.assertIn(name, releases)
+            self.assertLessEqual(fields.keys(), {'genre', 'players', 'label'})
+            if 'genre' in fields:
+                self.assertIn(fields['genre'], browse.GROUP)
+            if 'players' in fields:
+                self.assertGreater(fields['players'], 0)
+            if 'label' in fields:
+                self.assertRegex(fields['label'], r'^[ -_]{1,24}$')
+        game = identify.Game(Path('kick.nes'), '00'*32, 'Official',
+                             'Kick Off (Europe) (En,Fr,De,It,Nl)', 'No-Intro')
+        table, tags = browse.pack([game], [72])
+        self.assertEqual(int.from_bytes(table, 'little'), 72 | (browse.GROUP['Sports'] | 16) << 11)
+        self.assertEqual(tags['multi'], 1)
+
+    def test_small_library_header(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)/'roms'
+            root.mkdir()
+            (root/'Sample.nes').write_bytes(b'example')
+            library.build(root, Path(tmp)/'out')
+            data = (Path(tmp)/'out/LIBRARY.BIN').read_bytes()
+            self.assertEqual(data[:4], b'N8L3')
+            self.assertEqual(struct.unpack_from('<9H', data, 12), (1, 0, 0, 0, 0, 0, 0, 0, 1))
 
 
 class Organise(unittest.TestCase):

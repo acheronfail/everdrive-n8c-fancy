@@ -18,6 +18,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent/'openfirmware/tools/consola/rom')]
 from hacer_rom import PALETA_NES as NES
 import labels
 import identify
+import browse
 
 UI = [15, 48, 44, 55]
 SIZE = 80, 112
@@ -123,6 +124,36 @@ def game_title(info):
     if info.title:
         return display(info.title)
     return re.sub(r'\s*\((?:U|J|E|JU|USA|JAPAN|EUROPE|WORLD)\)$', '', display(info.path.stem)).strip()
+
+
+def search_key(title):
+    """Use bit 7 to mark initials in the same 31-byte condensed title."""
+    key = bytearray()
+    main = title.split(' - ', 1)[0]
+    roman = ('II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X')
+    for match in re.finditer(r"[A-Z]+(?:'[A-Z]+)*|[0-9]+", title):
+        word = match[0].replace("'", "")
+        start = len(key)
+        key.extend(word.encode('ascii'))
+        if match.start() >= len(main) or word == 'THE':
+            continue
+        if word in roman and match.end() == len(main) and start:
+            # The decoder restores I/V/X in ordinary searches, or 2..10 in aliases.
+            if word != 'X':
+                key[start] = 0x80 | (roman.index(word) + 2)
+                continue
+        for offset in range(len(word) if word.isdigit() else 1):
+            key[start+offset] |= 0x80
+    return bytes(key[:31]).ljust(31, b'\0')
+
+
+def list_label(title):
+    """Shorten long labels without dropping a distinguishing sequel number."""
+    if len(title) <= 24:
+        return title
+    number = re.compile(r'\b(\d+|II|III|IV|V|VI|VII|VIII|IX|X)\b').search(title, 20)
+    suffix = ' ' + number[0] if number and len(number[0]) <= 5 else ''
+    return title[:21-len(suffix)].rstrip() + '...' + suffix
 
 
 def validate(cover, path):
@@ -234,8 +265,7 @@ def build(root, out):
         title = 'ROOT' if not i else display(p.name) if folder else game_title(info)
         badge = identify.KINDS.index(info.kind) if info else 0
         parent = dirs.index(p.parent) if i else 0
-        key = re.sub('[^A-Z0-9]', '', title) if not folder else title
-        index += bytes([parent]) + key[:31].encode().ljust(31, b'\0')
+        index += bytes([parent]) + search_key(title)
         lines = textwrap.wrap(title, 16)[:4]
         text = b''.join(pad(line, 16) for line in lines).ljust(64, b' ')
         tag = re.search(r'\((U|J|E|JU|USA|JAPAN|EUROPE|WORLD)\)', display(p.name))
@@ -245,14 +275,26 @@ def build(root, out):
         cover = bytes(2320) if folder else (out/'games'/p.relative_to(root).with_suffix('.n8c')).read_bytes()
         components = fat_path(p.relative_to(root))
         meta = text + pad('NES' + (' / ' + region if region else ''), 16) + cover[:80] + components
-        label = display(p.name) if i else "LIBRARY"
-        if len(label) > 24:
-            label = label[:21] + '...'
+        # Keep the full title for search and previews, even for abbreviated rows.
+        settings = browse.DISPLAY.get(info.release, {}) if info else {}
+        label = settings.get('label') or list_label(title if i else 'LIBRARY')
         records += meta.ljust(480, b'\0') + pad(label, 24) + bytes([badge]) + bytes(7) + cover[80:].ljust(2560, b'\0')
     # An 8-sector table maps transient catalogue IDs to battery-backed slots.
-    table = b''.join(struct.pack('<H', slot) for slot in [0]*len(dirs)+slots)
+    packed, tags = browse.pack(entries, slots)
+    table = bytes(2*len(dirs)) + packed
     sectors = (len(index)+511)//512
-    header = struct.pack('<4sHBB4s', b'N8L2', len(paths), len(dirs), sectors, identity)
+    header = struct.pack('<4sHBB4s', b'N8L3', len(paths), len(dirs), sectors, identity)
+    # Seed Play with recognisable, varied picks even on a fresh cartridge.
+    featured = ("Super Mario Bros. 3", "Legend of Zelda, The", "Contra", "Mega Man 2",
+                "Kirby's Adventure", "Metroid", "Castlevania", "Punch-Out!!")
+    priority = {name: rank for rank, name in enumerate(featured)}
+    picks = sorted(range(len(entries)), key=lambda i: (
+        entries[i].kind != 'Official', priority.get(entries[i].title, len(featured))))[:8]
+    header += b''.join(struct.pack('<H', len(dirs)+i) for i in picks)
+    official_end = len(dirs) + sum(g.kind == 'Official' for g in entries)
+    header = header.ljust(28, b'\0') + struct.pack('<H', official_end)
+    keys = (index[i*32+1:i*32+32] for i in range(len(dirs), len(paths)))
+    header = header.ljust(64, b'\0') + browse.menus(entries, tags, keys)
     dest = out/'LIBRARY.BIN'
     dest.with_suffix('.tmp').write_bytes(header.ljust(512,b'\0') + table.ljust(4096, b'\0') + index.ljust(sectors*512,b'\0') + records)
     dest.with_suffix('.tmp').replace(dest)

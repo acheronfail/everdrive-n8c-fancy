@@ -1,8 +1,10 @@
 # EverDrive N8C Fancy
 
-A graphical NES launcher for the EverDrive N8 China Version. Browse games by cover, save favourites, search the library or press Start to replay your last game.
+A graphical NES launcher for the EverDrive N8 China Version. Press **Start** to play the highlighted game, or **Down, Start** to return to the previous game.
 
-<img src="docs/play.png" alt="Play screen with a teal official release check beside 1942" width="47%"> <img src="docs/find.png" alt="Eight Mario results with Mario Bros. selected" width="47%">
+<img src="docs/play.png" alt="Play with Super Mario Bros. 3 ready for replay and Zelda up next" width="47%"> <img src="docs/find.png" alt="Mario search results with Super Mario Bros. 3 highlighted" width="47%">
+
+From Play, press **Right** for favourites, **Right twice** for search or **Left** to browse. Try initials like `SMB3` in Find. Browse includes Surprise Me, genres, multiplayer, a letter grid and the file browser. See the [controller guide](launcher/DEVELOPMENT.md).
 
 ## Try it on Linux
 
@@ -61,7 +63,7 @@ just install "/run/media/$USER/N8"
 
 The installer verifies a new `EDFC` directory, carries over saves and states, and keeps the previous directory as `N8B0001` or the next free number. Safely unmount before removing the card. To roll back, rename the current `EDFC` and restore the backup to `EDFC`. Keep any newer saves.
 
-Install `OS.BIN` and `LIBRARY.BIN` together. Reinstall after changing the game tree. After upgrading to checksum-based profiles, moving or renaming the same ROMs preserves favourites and replay. Adding, removing or modifying ROMs can reset the profile. An older catalogue needs its original game paths if you roll back.
+Install `OS.BIN` and `LIBRARY.BIN` together. This version requires the N8L3 catalogue. Reinstall after changing the game tree. After upgrading to checksum-based profiles, moving or renaming the same ROMs preserves favourites and replay. Adding, removing or modifying ROMs can reset the profile. An older catalogue needs its original game paths if you roll back.
 
 ## Build and inspect
 

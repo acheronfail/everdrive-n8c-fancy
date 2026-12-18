@@ -39,3 +39,25 @@ The organiser refuses collisions, including filenames the hardware cannot
 distinguish in their first 64 characters. It preserves the original saves
 under `EDFC/SAVE` and `EDFC/STATES`, copying them to the new basename when
 needed. The installer alone leaves game paths untouched.
+
+## Browse metadata
+
+`browse.json` contains genre and maximum player count for releases shared
+with the [Libretro NES genres](https://github.com/libretro/libretro-database/blob/master/metadat/genre/Nintendo%20-%20Nintendo%20Entertainment%20System.dat)
+and [player counts](https://github.com/libretro/libretro-database/blob/master/metadat/maxusers/Nintendo%20-%20Nintendo%20Entertainment%20System.dat).
+Run `python3 -I tools/import_browse.py genre.dat maxusers.dat` with local
+copies to regenerate it after updating `nes.tsv`.
+
+Lookup uses the release name established by the checksum scan. The importer
+accepts a missing final language tag for Japanese releases marked (En).
+Missing or conflicting values remain unknown. No genre or player count can
+grant the official badge. All Games includes entries without metadata.
+Browse groups related genres into eight categories. Multiplayer means two
+or more players and can include alternating turns or extra accessories.
+The source does not identify cooperative or competitive modes.
+
+`display.json` contains hand-checked genre and player corrections and
+short labels for games that are hard to distinguish in a 24-character
+row. Keys are exact No-Intro releases. The builder applies these after
+loading `browse.json`, so refreshing the imported data preserves them.
+Search, preview titles, file paths and badges keep their original values.

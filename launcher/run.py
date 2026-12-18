@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import sys
 import tempfile
+import struct
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / 'build'
@@ -98,12 +99,34 @@ def type_query(m, text):
         press(m, 'a')
 
 
+def key_parts(row):
+    raw = row[1:].rstrip(b'\0')
+    title = bytes(b & 127 if b & 127 >= 10 else b'  IIIVVVVI'[b & 127] for b in raw)
+    alias = bytes((b & 127) if b >= 138 else (b & 127)+48 for b in raw if b >= 128)
+    return title, alias
+
+
 def test_results(m, data, ids, keys, start, query):
-    """Compare the ranked index and rendered tiles with the original catalogue."""
-    terms = {i: keys[i*32+1:i*32+32].rstrip(b'\0') for i in ids}
+    """Check the unpersonalised hit order and rendered rows on a fresh profile."""
     type_query(m, query)
     term = query.encode()
-    hits = sorted((i for i in ids if term in terms[i]), key=lambda i: not terms[i].startswith(term))
+    official_end = int.from_bytes(data[28:30], 'little')
+    picks = struct.unpack_from('<8H', data, 12)
+    groups = [[], [], [], []]
+    for i in ids:
+        row = keys[i*32:(i+1)*32]
+        title, alias = key_parts(row)
+        if not term:
+            groups[3].append(i)
+        elif term == title or term == alias:
+            groups[0].append(i)
+        elif term in title:
+            initial = row[1+title.index(term)] & 128
+            if initial and i < official_end:
+                groups[1 if i in picks and len(term) >= 3 else 2].append(i)
+            else:
+                groups[3].append(i)
+    hits = sum(groups, [])
     assert read(m, 'count', 2) == len(hits)
     addr = m.labels['matches']
     assert hits == [m.rd(a) + 256*m.rd(a+1) for a in range(addr, addr+2*len(hits), 2)]
@@ -120,10 +143,7 @@ def test_results(m, data, ids, keys, start, query):
                 assert tiles == b' '*27
                 continue
             rec = start + hits[idx]*3072
-            label = b' '.join(data[rec+n:rec+n+16].strip() for n in range(0, 64, 16)).strip()
-            if len(label) > 24:
-                label = label[:21] + b'...'
-            label = label.ljust(24)
+            label = data[rec+480:rec+504]
             badge = (30, 31, 97, 103, 107, 110, 111)[data[rec+504]]
             if idx == pos and not live:
                 assert tiles == bytes([badge, 27, *(v+84 for v in label), 28])
@@ -132,7 +152,8 @@ def test_results(m, data, ids, keys, start, query):
         if not live:
             assert m.nt[6*32+19:6*32+30] == f'{pos+1:4} / {len(hits):4}'.encode()
 
-    check_rows(0, live=True)
+    if query:
+        check_rows(0, live=True)
     capture(m, 'search')
     press(m, 'start')
     check_rows(0)
@@ -166,11 +187,18 @@ def test_results(m, data, ids, keys, start, query):
     press(m, 'select')
     assert m.nt[(9+2*pos)*32+29] == 32
     press(m, 'b')
-    check_rows(pos, live=True)
+    if query:
+        check_rows(pos, live=True)
     press(m, 'start')
     check_rows(pos)
-    press(m, 'start')
+    press(m, 'b')
     assert read(m, 'keyboard')
+
+
+def hold(m, button, frames):
+    for _ in range(frames):
+        frame(m, menu.BOTONES[button])
+    press(m)
 
 
 def test(m):
@@ -178,11 +206,12 @@ def test(m):
     data = (BUILD/'LIBRARY.BIN').read_bytes()
     start = 4608 + 512*data[7]
     games = int.from_bytes(data[4:6], 'little') - data[6]
-    assert read(m, 'count', 2) == games
-    assert read(m, 'current', 2) == data[6]
+    picks = list(struct.unpack_from('<8H', data, 12))[:min(games, 8)]
+    assert read(m, 'count', 2) == len(picks)
+    assert read(m, 'current', 2) == picks[0]
     capture(m, 'home')
     press(m, 'up')
-    assert read(m, 'position', 2) == games-1
+    assert read(m, 'position', 2) == len(picks)-1
     press(m, 'down')
     press(m, 'select')
     press(m, 'right')
@@ -193,19 +222,40 @@ def test(m):
     assert read(m, 'keyboard')
     keys = data[4608:start]
     ids = range(data[6], games+data[6])
-    if all(b'ZZZ' not in keys[i*32+1:i*32+32] for i in ids):
+    titles = {i: key_parts(keys[i*32:(i+1)*32]) for i in ids}
+    if all(b'ZZZ' not in title and alias != b'ZZZ' for title, alias in titles.values()):
         type_query(m, 'ZZZ')
         press(m, 'start')
         assert read(m, 'keyboard') and not read(m, 'count', 2) and b'NO MATCHES' in m.nt
-        for _ in range(3):
-            press(m, 'b')
+        hold(m, 'b', 100)
     assert not read(m, 'qlen') and read(m, 'count', 2) == games
-    target = next((i for i in ids if keys[i*32+1:i*32+32].rstrip(b'\0') == b'SUPERMARIOBROS3'), data[6])
-    test_results(m, data, ids, keys, start, 'MARIO' if target != data[6] else '')
-    if target != data[6]:
+    for query, aliases in [('ZELDA2', (b'Z2',)), ('ZELDAII', (b'Z2',)),
+                           ('TMNT', (b'TMNT', b'TMNT2', b'TMNT3')), ('TMNT2', (b'TMNT2',))]:
+        expected = {i for i in ids if titles[i][1] in aliases and
+                    (not query.startswith('ZELDA') or titles[i][0].startswith(b'ZELDAII'))}
+        if expected:
+            type_query(m, query)
+            count = read(m, 'count', 2)
+            addr = m.labels['matches']
+            hits = [m.rd(a) + 256*m.rd(a+1) for a in range(addr, addr+2*count, 2)]
+            assert expected.issubset(hits)
+            if query == 'TMNT2':
+                assert hits[0] in expected
+            hold(m, 'b', 180)
+    mario = next((i for i in ids if titles[i] == (b'SUPERMARIOBROS3', b'SMB3')), None)
+    target = mario or data[6]
+    test_results(m, data, ids, keys, start, 'MARIO' if mario else '')
+    if mario:
         type_query(m, '3')
-    else:
-        type_query(m, keys[target*32+1:target*32+4].rstrip(b'\0').decode())
+        assert read(m, 'current', 2) == target
+        hold(m, 'b', 180)
+        assert not read(m, 'qlen') and read(m, 'keyboard')
+        press(m, 'select')
+        assert read(m, 'qlen') == 5
+        hold(m, 'b', 180)
+        type_query(m, 'SMB3')
+        assert read(m, 'current', 2) == target
+        capture(m, 'aliases')
     press(m, 'start')
     assert not read(m, 'keyboard')
     for _ in range(read(m, 'count', 2)):
@@ -225,7 +275,7 @@ def test(m):
             m.expected = original.read_bytes()
             break
     assert m.expected
-    slot = int.from_bytes(data[512+target*2:514+target*2], 'little')
+    slot = struct.unpack_from('<H', data, 512+target*2)[0] & 2047
     assert 0 < slot < 1984
     assert m.nt[14*32+14] == (30,31,97,103,107,110,111)[data[pos+504]]
     assert m.chr[0x7f740:0x80000] == data[pos+512:pos+512+2240]
@@ -240,26 +290,96 @@ def test(m):
     assert m.prgram[0x10308+slot//8] & (1 << (slot%8))
     assert bytes([17, 4, 15, 11, 0, 24]) in m.nt
     capture(m, 'replay')
-    press(m, 'down')
     press(m, 'start')
     assert len(m.launches) == 2 and m.launches[0] == m.launches[1]
-    if m.expected:
-        print('Verified mapper, PRG and CHR against the original ROM twice')
     assert read(m, 'current', 2) == target
-    press(m, 'right')
-    assert read(m, 'count', 2) == 1 and read(m, 'current', 2) == target
-    press(m, 'b')
-    press(m, 'left')
-    assert read(m, 'tab') == 3
-    capture(m, 'folders')
-    if data[6] > 1:
-        press(m, 'a')
-        assert read(m, 'folder') == 1
-        capture(m, 'files')
+    print('Verified mapper, PRG and CHR against the original ROM twice')
+    m.expected = None
+    if games >= 3:
+        # Favourites return to their row, including after a deletion.
+        for _ in range(2):
+            press(m, 'down')
+            press(m, 'select')
+        press(m, 'right')
+        assert read(m, 'count', 2) == 3
+        press(m, 'down')
+        capture(m, 'favourites')
+        press(m, 'select')
+        assert read(m, 'position', 2) == 1 and read(m, 'count', 2) == 2
+        press(m, 'left')
+        assert read(m, 'position', 2) == 2
+        press(m, 'right')
+        assert read(m, 'position', 2) == 1
+        if read(m, 'current', 2) == target:
+            press(m, 'up')
+        selected = read(m, 'current', 2)
+        assert selected != target
+        press(m, 'start')
+        assert len(m.launches) == 3 and read(m, 'current', 2) == selected
+        capture(m, 'recent')
+        press(m, 'down')
+        assert read(m, 'current', 2) == target
+        press(m, 'start')
+        assert read(m, 'current', 2) == target and len(m.launches) == 4
+        press(m, 'down')
+        assert read(m, 'current', 2) == selected
         press(m, 'b')
-        assert read(m, 'folder') == 0
+    test_browse(m, data, ids, keys)
     assert not any(ev[0] == 'ESCRITURA_EN_FLASH' for ev in m.log)
     print(f'Passed: {games} games, navigation, live search, result pages, favourites, cover, launch, replay, folders')
+
+
+def test_browse(m, data, ids, keys):
+    def taps(*buttons):
+        for button in buttons:
+            press(m, button)
+
+    def check(expected):
+        addr = m.labels['matches']
+        assert read(m, 'count', 2) == len(expected)
+        assert expected == [m.rd(a) + 256*m.rd(a+1) for a in range(addr, addr+2*len(expected), 2)]
+
+    tags = {i: struct.unpack_from('<H', data, 512+i*2)[0] >> 11 for i in ids}
+    official = [i for i in ids if i < struct.unpack_from('<H', data, 28)[0]]
+    taps('left')
+    capture(m, 'browse')
+    taps('a')
+    pool = official or list(ids)
+    seen = []
+    for _ in range(6):
+        game = read(m, 'current', 2)
+        assert game in pool and game not in seen[:min(4, len(pool)-1)]
+        seen.insert(0, game)
+        taps('down')
+    capture(m, 'surprise')
+    taps('b', 'down', 'a')
+    check(list(ids))
+    taps('b', 'down', 'a')
+    check(official)
+    taps('b', 'down', 'a', 'up', 'right')
+    capture(m, 'letters')
+    taps('a')
+    check([i for i in ids if keys[i*32+1] & 127 == ord('S')])
+    taps('b', 'b', 'down', 'a')
+    capture(m, 'genres')
+    for group in range(1, 9):
+        taps('a')
+        check([i for i in ids if tags[i] & 15 == group])
+        taps('b', 'down')
+    taps('b', 'down', 'a')
+    check([i for i in ids if tags[i] & 16])
+    capture(m, 'multiplayer')
+    taps('b', 'down', 'a')
+    check([i for i in ids if tags[i] & 15 == 9])
+    taps('b', 'down', 'a')
+    check([i for i in range(1, ids.stop) if not keys[i*32]])
+    capture(m, 'folders')
+    if data[6] > 1:
+        taps('a')
+        assert read(m, 'folder') == 1
+        capture(m, 'files')
+        taps('b')
+        assert read(m, 'folder') == 0
 
 
 def main():
@@ -269,14 +389,15 @@ def main():
     args = p.parse_args()
     m = boot()
     profile = BUILD / 'profile.bin'
-    if args.action == 'menu' and profile.exists() and profile.stat().st_size == 256:
-        m.prgram[0x10300:0x10400] = profile.read_bytes()
+    if args.action == 'menu' and profile.exists() and profile.stat().st_size in (256, 272):
+        saved = profile.read_bytes()
+        m.prgram[0x10300:0x10300+len(saved)] = saved
     press(m)
     for b in args.buttons:
         press(m, b)
     if args.action == 'menu':
         menu.ventana(m, frame, BUILD, 'N8   ·   A / B    Space (Favourite)    Enter (Start)    F12 (Capture)')
-        profile.write_bytes(m.prgram[0x10300:0x10400])
+        profile.write_bytes(m.prgram[0x10300:0x10410])
     elif args.action == 'test':
         test(m)
     else:

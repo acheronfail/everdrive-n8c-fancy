@@ -2,7 +2,8 @@
 ; Only the index occupies the game's PRG RAM, after pending saves are flushed.
 .segment "RODATA"
 filename: .byte "LIBRARY BIN"
-magic: .byte "N8L2"
+magic: .byte "N8L3"
+numeral: .byte "  IIIVVVVI"
 .segment "CODE"
 next_sector:
     inc sd_lba
@@ -85,7 +86,31 @@ load_library:
     jne @bad
     cmp16 arch_tam+1, value
     jne @bad
-    jsr banco_marca
+    copy official_end,sector+28
+    lda official_end+1
+    bne @valid_end
+    lda official_end
+    cmp folders
+    jcc @bad
+@valid_end:
+    cmp16 official_end,total
+    bcc :+
+    jne @bad
+:   jsr banco_marca
+    ; The FDS working area is idle throughout NES menu browsing.
+    ldx #0
+:   lda sector+64,x
+    sta MENU_DATA,x
+    lda sector+256,x
+    sta MENU_DATA+192,x
+    inx
+    cpx #192
+    bne :-
+    ldx #53
+:   lda sector+448,x
+    sta LETTER_COUNTS,x
+    dex
+    bpl :-
     ldx #3
 :   lda sector+8,x
     cmp PROFILE,x
@@ -134,16 +159,52 @@ load_library:
     lda sd_ptr+1
     cmp #$80
     bne @map
-    zero16 LAST
+    ; The header carries the eight suggested record IDs. Never accept a
+    ; previous history extension unless it agrees with the replay slot.
+    ldx #15
+:   lda sector+12,x
+    sta picks,x
+    lda HISTORY,x
+    sta recent_slots,x
+    lda #0
+    sta recent_ids,x
+    dex
+    bpl :-
+    cmp16 recent_slots,LAST_SLOT
+    bne @fresh
+    ora LAST_SLOT+1
+    bne @ready
+@fresh:
+    copy recent_slots,LAST_SLOT
+    lda #0
+    ldx #13
+:   sta recent_slots+2,x
+    dex
+    bpl :-
+@ready:
     zero16 index
     lda folders
     sta index
 @restore:
     jsr profile_slot
-    bcs @bad
-    cmp16 slot, LAST_SLOT
-    bne :+
-    copy LAST, index
+    jcs @bad
+    ldx #14
+@resolve:
+    lda slot
+    cmp recent_slots,x
+    bne @next
+    lda slot+1
+    cmp recent_slots+1,x
+    bne @next
+    lda index
+    sta recent_ids,x
+    lda index+1
+    sta recent_ids+1,x
+    jmp :+
+@next:
+    dex
+    dex
+    bpl @resolve
 :   inc16 index
     cmp16 index, total
     bcc @restore
@@ -211,6 +272,7 @@ profile_slot:
     sta slot
     iny
     lda (slot_ptr),y
+    and #7
     sta slot+1
     ora slot
     beq @bad
@@ -257,48 +319,102 @@ toggle:
 rebuild:
     zero16 position
     zero16 count
+    lda tab
+    jeq play_list
+    setptr exact_end, matches
+    setptr personal_end, matches
+    setptr picks_end, matches
     setptr result, matches
     setptr tail, matches_end
     lda #0
     sta index+1
     lda folders
     ldx tab
-    cpx #FILES
+    sta index
+    cpx #BROWSE
+    bne @scan
+    lda mode
+    cmp #FILES
     bne :+
     lda #1
-:   sta index
+    sta index
+:   jsr menu_active
+    beq @scan
+    rts
 @scan:
     lda tab
-    jeq @keep
     cmp #FAVS
     bne @other
     jsr star_bit
     and favs,y
-    bne @keep
+    jne @keep
     jmp @skip
 @other:
-    jsr lookup
     lda tab
-    cmp #FILES
+    cmp #BROWSE
     bne @find
-    ldy #0
-    lda (entry),y
-    cmp folder
-    beq @keep
-    bne @skip
+    jsr browse_match
+    jcs @keep
+    jmp @skip
 @find:
+    jsr lookup
     lda qlen
-    beq @keep
-    ; Match a contiguous substring of the condensed title, ignoring punctuation.
+    jeq @keep
+    cmp #2
+    bcc @literal
+    ; Match complete initials or the same initials followed by sequel digits.
+    ldx #0
+    ldy #1
+@initial:
+    lda (entry),y
+    beq @end_alias
+    bpl @advance
+    and #$7f
+    cmp #10
+    bcs :+
+    ora #'0'
+:   cpx qlen
+    bcc @compare
+    ; TMNT also finds TMNT2 and TMNT3, after exact title and alias hits.
+    cmp #'9'+1
+    bcs @literal
+    lda #1
+    sta i
+    jmp @word
+@compare:
+    cmp query,x
+    bne @literal
+    inx
+@advance:
+    iny
+    cpy #32
+    bcc @initial
+@end_alias:
+    cpx qlen
+    jeq @exact
+@literal:
     ldy #1
 @try:
     sty i
     ldx #0
 @next:
     lda (entry),y
-    beq @skip
+    jeq @skip
+    and #$7f
+    cmp #10
+    bcs :+
+    ; Accept both ZELDA2 and ZELDAII for a marked sequel number.
+    ora #'0'
     cmp query,x
+    beq @equal
+    and #$0f
+    stx j
+    tax
+    lda numeral,x
+    ldx j
+:   cmp query,x
     bne @different
+@equal:
     inx
     cpx qlen
     beq @matched
@@ -323,13 +439,99 @@ rebuild:
     iny
     cpy #32
     bcc @try
-    bcs @skip
+    jmp @skip
 @matched:
-    ; Titles starting with the query go first. Grow other hits backwards
-    ; from the end of the same buffer, then append them in catalogue order.
     lda i
     cmp #1
-    beq @keep
+    bne @word
+    iny
+    cpy #32
+    beq @exact
+    lda (entry),y
+    beq @exact
+@word:
+    ldy i
+    lda (entry),y
+    sta row
+    jsr star_bit
+    and favs,y
+    bne @promote
+    ldx #14
+@recent:
+    lda recent_ids,x
+    cmp index
+    bne :+
+    lda recent_ids+1,x
+    cmp index+1
+    beq @promote
+:   dex
+    dex
+    bpl @recent
+    cmp16 index,official_end
+    jcs @other_hits
+    lda row
+    bmi @word_match
+    jmp @other_hits
+@word_match:
+    lda qlen
+    cmp #3
+    jcc @keep
+    ldx #14
+@featured:
+    lda picks,x
+    cmp index
+    bne :+
+    lda picks+1,x
+    cmp index+1
+    beq @pick
+:   dex
+    dex
+    bpl @featured
+    jmp @keep
+
+    ; Stable insertion for the three short priority groups. Each pair
+    ; of pointers bounds the next group in the same match buffer.
+@exact:
+    copy ptr,exact_end
+    inc16 exact_end
+    inc16 exact_end
+    jmp @grow_personal
+@promote:
+    copy ptr,personal_end
+@grow_personal:
+    inc16 personal_end
+    inc16 personal_end
+    jmp @grow_picks
+@pick:
+    copy ptr,picks_end
+@grow_picks:
+    inc16 picks_end
+    inc16 picks_end
+    copy value,index
+@insert:
+    cmp16 ptr,result
+    beq @last
+    ldy #1
+:   lda (ptr),y
+    tax
+    lda value,y
+    sta (ptr),y
+    txa
+    sta value,y
+    dey
+    bpl :-
+    inc16 ptr
+    inc16 ptr
+    jmp @insert
+@last:
+    ldy #0
+    lda value
+    sta (result),y
+    iny
+    lda value+1
+    jmp @stored
+@other_hits:
+    ; Other hits grow backwards and are appended in catalogue order.
     sec
     lda tail
     sbc #2
@@ -349,6 +551,7 @@ rebuild:
     sta (result),y
     iny
     lda index+1
+@stored:
     sta (result),y
     inc16 result
     inc16 result
@@ -410,15 +613,73 @@ pick:
     sta current+1
     rts
 
-select_last:
-    jsr banco_marca
-    copy current, LAST
-    lda current
-    ora current+1
-    beq @none
-    jmp locate
-@none:
+; Play puts recent games first and fills unused rows with distinct picks.
+play_list:
+    ldx #0
+    ldy #0
+@loop:
+    cpx #16
+    bne @id
+    lda count
+    sta recent_count
+@id:
+    ; recent_ids and picks are two consecutive arrays of eight IDs.
+    lda recent_ids,x
+    sta index
+    lda recent_ids+1,x
+    sta index+1
+    bne @check
+    lda index
+    cmp folders
+    bcc @skip
+@check:
+    cmp16 index,total
+    bcs @skip
+    ldy #0
+@seen:
+    cpy count
+    beq @add
+    tya
+    asl
+    tay
+    lda matches,y
+    cmp index
+    bne @miss
+    lda matches+1,y
+    cmp index+1
+    beq @skip
+@miss:
+    tya
+    lsr
+    tay
+    iny
+    bne @seen
+@add:
+    tya
+    asl
+    tay
+    lda index
+    sta matches,y
+    lda index+1
+    sta matches+1,y
+    inc count
+    lda count
+    cmp #8
+    bne @skip
+    cpx #16
+    bcs @done
+    sta recent_count
     rts
+@skip:
+    inx
+    inx
+    cpx #32
+    bcc @loop
+@done:
+    lda count
+    jeq library_error
+    rts
+
 locate:
     copy index, current
     zero16 position
@@ -441,6 +702,8 @@ fetch_label:
     lda #1
 read_record:
     sta needed
+    setptr sd_ptr,record
+read_sectors:
     jsr record_offset
     clc
     lda base
@@ -455,7 +718,6 @@ read_record:
     lda base+3
     adc #0
     sta sd_lba+3
-    setptr sd_ptr, record
 :   jsr sd_leer_sector
     jcs card_error
     jsr next_sector
@@ -569,11 +831,41 @@ launch:
     jsr banco_marca
     copy index, current
     jsr profile_slot
-    copy oldlast, LAST_SLOT
-    copy LAST_SLOT, slot
+    ; Move this slot to the front. Keep the old order for launch failure.
+    ldx #0
+@find:
+    lda recent_slots,x
+    cmp slot
+    bne @advance
+    lda recent_slots+1,x
+    cmp slot+1
+    beq @shift
+@advance:
+    inx
+    inx
+    cpx #14
+    bcc @find
+@shift:
+    txa
+    beq @save
+    lda recent_slots-1,x
+    sta HISTORY+1,x
+    lda recent_slots-2,x
+    sta HISTORY,x
+    dex
+    dex
+    jmp @shift
+@save:
+    copy HISTORY,slot
+    copy LAST_SLOT,slot
     jsr lanzar
     jsr banco_marca
-    copy LAST_SLOT, oldlast
+    ldx #15
+:   lda recent_slots,x
+    sta HISTORY,x
+    dex
+    bpl :-
+    copy LAST_SLOT,recent_slots
     lda l_error
     jmp failed
 missing:

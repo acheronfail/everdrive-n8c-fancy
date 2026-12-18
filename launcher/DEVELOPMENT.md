@@ -20,43 +20,66 @@ just screenshot right right a start down
 just test
 ```
 
+## Controller guide
+
 | Control | Action |
 | --- | --- |
-| Left / Right | Switch between Play, Favs, Find and Files |
-| Up / Down | Browse covers or files, wrapping at either end |
-| A | Open a directory or preview, then play the selected game |
-| B | Go back |
-| Select (Space) | Toggle a favourite on a game card or search result, or page through Files |
-| Start (Enter) | Replay the last game from Play, Favs or Files |
-| Find keyboard | Arrows choose a key, A types, B erases or exits, Start opens results, Select goes to Files |
-| Find results | Up / Down move one row, Left / Right page, A opens the cover, B or Start edits the query |
-| Find cover | A plays, B returns to the list, Start edits the query |
-| F12 / Esc | Save `launcher/build/menu.png` or quit the window |
+| Left / Right | Change tabs. Page through long lists in Find and Browse. |
+| Up / Down | Move the selection. Hold to scroll faster. |
+| Start (Enter) | Play the highlighted game immediately. On the keyboard, open the results. |
+| A | Open a menu, folder or cover. On a cover, launch the game. |
+| B | Go back. From Play, return to the first card. |
+| Select (Space) | Toggle a favourite on a game. On the keyboard, recall searches. |
+| F12 / Esc | Save `launcher/build/menu.png` or quit the emulator window. |
 
-Find shows four matches while typing. Press Start to browse eight at a
-time, or press it with a blank query to browse the entire library. Titles
-beginning with the query come first. Within each group, official matches come first, then the remaining games. Each section is alphabetical.
-The counter shows the highlighted game's position and the total number
-of matches. The list remembers your place until the query changes or you
-leave Find. The emulator test saves `launcher/build/search.png` and `launcher/build/results.png`.
+**Play** shows the last eight distinct launches, newest first. Suggested games fill
+unused places. Down moves to the game named below the current cover. From
+Play, Right opens Favs, Right twice opens Find, and Left opens Browse.
 
-The first launch shows Play. After a successful handoff the last game
-appears first with Replay. Battery-backed RAM holds the favourites bitset,
-last game and a catalogue fingerprint. The window stores only this 256-byte
-profile in `launcher/build/profile.bin` on exit. Tests and screenshots start fresh.
-N8L2 assigns slots in full-file SHA-256 order, starting at one. The
-fingerprint covers the sorted checksums, including duplicate copies.
-Moving or renaming games and replacing artwork preserve the profile.
-Identical copies have separate slots ordered by filename and then path.
-Reordering those copies can swap which copy has a favourite or replay.
-Changing the ROM set or upgrading directly from N8L1 starts a new profile.
+**Favs** shows a single favourite as a cover and multiple favourites as a list.
+Select removes the current game and keeps the nearest remaining row selected.
 
-N8L2 stores 2,048 little-endian slot entries after the 512-byte header.
-During browsing this table lives at $7000 in bank 8. It stays available
-until an overlay takes over at launch. The key table starts at byte
-4,608. Record byte 504 holds the badge number, as defined by
-`identify.KINDS` and `video.s`. A filename can never award the check.
-Always update the launcher and catalogue together.
+**Find** uses A to type, B to erase and a held B to clear. Press B on an
+empty field to go home. Select recalls the last two nonempty searches in
+the current session. Start opens eight results per page, or all games for
+an empty query. B returns from a cover to the list, then to the keyboard.
+Try `SMB3`, `MM2`, `DD2` or `LOZ`. A Roman numeral at the end of a main title
+can also match a digit, so both `ZELDA2` and `ZELDAII` find Zelda II.
+Type `TMNT` to include numbered sequels, or `TMNT2` to find just the second game.
+Exact titles and initials come first,
+followed by favourites and recent games. For official word matches of at
+least three characters, Play picks come before the other word matches.
+Remaining hits follow in catalogue order.
+
+**Browse** offers Surprise Me, All Games, Official, By Letter, By Genre,
+Multiplayer, Hacks & Homebrew and File Browser. The letter grid uses #
+for numbers. Surprise Me draws from official games, falling back to the
+whole library if there are none. Up or Down shuffles and avoids up to
+four previous suggestions. Multiplayer includes alternating play where
+the source reports multiple players. See [metadata coverage](../catalogue/README.md).
+
+## Storage and compatibility
+
+Install OS.BIN and LIBRARY.BIN together. N8L3 keeps the N8L2 fingerprint
+and slot numbering. Full-file SHA-256 order assigns slots from one.
+Moving games and replacing artwork preserve the profile. Identical copies
+use filename then path to break ties. Reordering them can swap their slots.
+Changing the ROM set resets the profile.
+
+Bank 8 holds the 256-byte replay and favourites profile at $6300 and eight
+16-bit history slots at $6400. The emulator window saves these 272 bytes in
+`launcher/build/profile.bin` and accepts earlier 256-byte profiles. Tests and
+screenshots start fresh. The NES-only menu uses idle FDS work space at
+$6500 for the Browse menu after pending saves have been flushed.
+
+The 512-byte header stores eight suggested game IDs at byte 12, the first
+non-official ID at 28, sixteen 24-byte menu labels at 64 and 27 letter
+counts at 448. The next 4 KiB hold 2,048 little-endian slot words, mapped
+to $7000 during browsing. Bits 0–10 hold the battery slot, bits 11–14 the
+genre or mod group, and bit 15 indicates multiplayer. Keys start at byte
+4,608. An initial is marked with bit 7. Codes 2–9 mark Roman sequels for
+numeric aliases. Record bytes 480–503 hold the list title and byte 504
+holds the badge. The original FAT path is independent of the display label.
 
 ## Artwork and indexing
 
@@ -105,7 +128,7 @@ bytes and 2,240 tile bytes. Keep this generated directory separate from
 the source collection. The firmware reads packed copies from a contiguous
 `EDFC/LIBRARY.BIN` for predictable access.
 
-Files is an indexed view of folders containing NES games. Rebuild after
+File Browser is an indexed view of folders containing NES games. Rebuild after
 changing the library. Each entry has a 32-byte key and six sectors of
 metadata and graphics. Search matches the first 31 alphanumeric characters
 of a title, with up to 12 input characters. A digit can skip intervening

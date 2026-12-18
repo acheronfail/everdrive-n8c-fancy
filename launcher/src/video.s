@@ -1,8 +1,8 @@
 ; Tiles 116..255 hold either a cover or the results highlight font.
 .segment "RODATA"
 graphics: .incbin "ui.chr"
-tabs: .byte "PLAYFAVSFINDFILES"
-tab_x: .byte 6,12,18,24
+tabs: .byte "PLAYFAVSFINDBROWSE"
+tab_x: .byte 5,11,17,23
 palette: .byte 15,48,44,55
 ; Mirrors identify.KINDS. Shapes distinguish categories even on a monochrome CRT.
 badges: .byte 30,31,97,103,107,110,111
@@ -142,9 +142,6 @@ present:
     setptr ptr, record+80
     jmp @pal
 @plain:
-    lda tab
-    cmp #FIND
-    bne @ui
     lda keyboard
     bne @ui
     lda #7
@@ -209,8 +206,8 @@ clear:
     sta screen+25*32+2,x
     dex
     bpl :-
-    stamp 2,2,108
-    stamp 3,2,109
+    stamp 1,2,108
+    stamp 2,2,109
     rts
 
 compose:
@@ -236,7 +233,8 @@ compose:
     inx
     cpx #4
     bne @tabs
-    stamp 28,2,'S'
+    stamp 27,2,'S'
+    stamp 28,2,'E'
     ldx tab
     lda tab_x,x
     tay
@@ -245,6 +243,7 @@ compose:
     cpx #3
     ldx #4
     bcc @active
+    inx
     inx
 @active:
     lda screen+64,y
@@ -258,28 +257,22 @@ compose:
     sta screen+64,y
     lda keyboard
     jne draw_keys
-    lda count
+    lda tab
+    cmp #BROWSE
+    bne :+
+    jsr menu_active
+    jne draw_menu
+:   lda count
     ora count+1
     jeq empty
     jsr pick
-    lda tab
-    cmp #FIND
-    bne @files
-    lda preview
+    jsr is_folder
+    bcs @view
+    lda #0
+    sta preview
+@view:
+    jsr card_view
     jeq draw_results
-    jmp @game
-@files:
-    cmp #FILES
-    bne @game
-    lda preview
-    jeq draw_dirs
-    lda current+1
-    bne @game
-    lda current
-    cmp folders
-    bcs @game
-    dec preview
-    jmp draw_dirs
 @game:
     jsr fetch
     inc column
@@ -362,27 +355,66 @@ game_action:
     dex
     bpl :-
 @foot:
-    stamp 2,22,98
-    stamp 3,22,99
-    put 5,22,"BROWSE"
-    jsr counter
-    put 2,27,"A PLAY"
+    stamp 2,21,98
+    stamp 3,21,99
     lda tab
-    cmp #FIND
-    beq game_search
-    put 10,27,"B BACK"
-    lda LAST
-    ora LAST+1
-    beq no_replay
-    put 18,27,"START REPLAY"
-    rts
-no_replay:
+    jne card_preview
+    lda position
+    cmp recent_count
+    bcs card_pick
+    put 5,21,"RECENT"
+    jmp card_tabs
+card_pick:
+    put 5,21,"OUR PICKS"
+card_tabs:
+    put 2,27,"A/START PLAY"
     stamp 20,27,105
     stamp 21,27,106
     put 23,27,"TABS"
+    jsr counter
+    lda count
+    cmp #2
+    bcc no_next
+    ; Keep the selected game's cover and launch path while reading one label.
+    lda position
+    clc
+    adc #1
+    cmp count
+    bcc :+
+    lda #0
+:   asl
+    tax
+    lda matches,x
+    sta current
+    lda matches+1,x
+    sta current+1
+    lda #1
+    sta needed
+    setptr sd_ptr,sector
+    jsr read_sectors
+    jsr pick
+    stamp 2,23,99
+    ldx #23
+:   lda sector+480,x
+    sta screen+23*32+5,x
+    dex
+    bpl :-
+no_next:
     rts
-game_search:
-    put 10,27,"B LIST  START EDIT"
+card_preview:
+    lda tab
+    cmp #BROWSE
+    bne preview_normal
+    lda mode
+    cmp #SHUFFLE
+    bne preview_normal
+    put 5,21,"SURPRISE ME"
+    put 2,27,"A PLAY  B BACK  DOWN SHUFFLE"
+    rts
+preview_normal:
+    put 5,21,"BROWSE"
+    jsr counter
+    put 2,27,"A/START PLAY  B BACK"
     rts
 play: .byte 26,15,11,0,24,26
 replay: .byte 17,4,15,11,0,24
@@ -399,11 +431,11 @@ next_row:
 counter:
     copy value, position
     inc16 value
-    setptr outptr, screen+22*32+19
+    setptr outptr, screen+21*32+19
     jsr number
-    stamp 24,22,'/'
+    stamp 24,21,'/'
     copy value, count
-    setptr outptr, screen+22*32+26
+    setptr outptr, screen+21*32+26
 ; Four digit decimal, right aligned.
 number:
     ldy #3
@@ -431,64 +463,28 @@ number:
     rts
 
 draw_dirs:
-    stamp 2,6,100
-    stamp 4,6,'/'
     lda folder
     sta current
     lda #0
     sta current+1
     jsr fetch_label
-    ldx #23
+    stamp 2,6,100
+    stamp 4,6,'/'
+    ldx #10
 :   lda record+480,x
     sta screen+6*32+5,x
     dex
     bpl :-
-    copy oldlast, position
-    lda position
-    and #$f8
-    sta position
-    setptr outptr, screen+8*32+2
-    lda #0
-    sta row
-@dir:
-    jsr pick
-    jsr fetch_label
-    ldy #0
-    cmp16 position, oldlast
-    bne :+
-    lda #104
-    sta (outptr),y
-:   iny
+    jmp results_header
+
+; Carry set for a game, clear for a directory.
+is_folder:
     lda current+1
-    bne @file
-    lda current
+    beq :+
+    sec
+    rts
+:   lda current
     cmp folders
-    bcs @file
-    lda #100
-    bne @icon
-@file:
-    jsr badge
-@icon:
-    sta (outptr),y
-    ldy #3
-:   lda record+480-3,y
-    sta (outptr),y
-    iny
-    cpy #27
-    bcc :-
-    jsr next_row
-    jsr next_row
-    inc16 position
-    inc row
-    lda row
-    cmp #8
-    beq @end
-    cmp16 position, count
-    bcc @dir
-@end:
-    copy position, oldlast
-    jsr pick
-    put 2,27,"A OPEN  B BACK  SELECT PAGE"
     rts
 
 .segment "RODATA"
@@ -567,15 +563,43 @@ show_line:
     bne live_results
     put 10,19,"NO MATCHES"
     put 5,21,"TRY A SHORTER SEARCH"
-    put 2,27,"A TYPE  B ERASE SELECT FILES"
+    put 2,27,"A TYPE  B ERASE  HOLD B CLR"
     rts
 live_results:
     lda qlen
-    bne typing
-    put 2,27,"A TYPE START VIEW SEL FILES"
-    jmp suggestions
+    jne typing
+    lda searches
+    bne recent_searches
+    put 3,18,"TRY INITIALS OR A TITLE"
+    put 3,20,"SMB3   MARIO3   ZELDA"
+    put 3,23,"HOLD B TO CLEAR"
+    put 2,27,"A TYPE   B BACK   START ALL"
+    rts
+recent_searches:
+    put 3,18,"RECENT SEARCHES"
+    ldx #0
+:   cpx searches
+    bcs :+
+    lda searches+1,x
+    sta screen+20*32+3,x
+    inx
+    bne :-
+:   ldx #0
+:   cpx searches+13
+    bcs :+
+    lda searches+14,x
+    sta screen+22*32+3,x
+    inx
+    bne :-
+:   put 2,27,"A TYPE SEL RECALL START ALL"
+    rts
 typing:
-    put 2,27,"A TYPE  B ERASE  START VIEW"
+    lda searches
+    beq first_search
+    put 2,27,"A KEY B DEL SEL LAST START >"
+    jmp suggestions
+first_search:
+    put 2,27,"A TYPE B ERASE START RESULTS"
 suggestions:
     setptr outptr, screen+17*32+2
     lda #4
@@ -584,28 +608,45 @@ suggestions:
     jmp result_rows
 
 draw_results:
+    lda tab
+    cmp #BROWSE
+    jeq browse_header
+    cmp #FIND
+    beq results_find
+    put 2,6,"FAVOURITES"
+    jmp results_header
+results_find:
     jsr draw_query
     lda qlen
-    bne :+
+    bne results_header
     put 4,6,"ALL GAMES"
-:   jsr result_number
+results_header:
+    jsr result_number
     stamp 24,6,'/'
     copy value, count
     setptr outptr, screen+6*32+26
     jsr number
-    put 2,27,"A OPEN B EDIT"
+    jsr pick
+    jsr is_folder
+    bcs result_game
+    put 2,27,"A OPEN   B BACK"
+    jmp page_hint
+result_game:
+    put 2,27,"A VIEW B BACK START GO SEL"
+    stamp 29,27,102
+page_hint:
+    lda tab
+    cmp #FAVS
+    beq result_fav
     lda count+1
     bne @pages
     lda count
     cmp #9
     bcc result_fav
 @pages:
-    stamp 16,27,105
-    stamp 17,27,106
-    put 18,27,"PAGE"
+    stamp 16,6,105
+    stamp 17,6,106
 result_fav:
-    put 24,27,"SEL"
-    stamp 28,27,102
     setptr outptr, screen+9*32+2
     lda #8
     sta row
@@ -626,6 +667,8 @@ result_rows:
     jsr pick
     jsr fetch_label
     jsr result_title
+    jsr is_folder
+    bcc @advance
     copy index, current
     jsr star_bit
     and favs,y
@@ -633,7 +676,9 @@ result_rows:
     lda #102
     ldy #27
     sta (outptr),y
-:   jsr next_row
+:
+@advance:
+    jsr next_row
     jsr next_row
     inc16 position
     dec row
@@ -644,52 +689,23 @@ result_rows:
     copy position, oldlast
     jmp pick
 
-; Join the card's four padded lines, leaving out file extensions and
-; preserving word breaks even when the previous line filled all 16 tiles.
+; Use the precomputed short title in all lists, including Files.
 result_title:
+    jsr is_folder
+    bcs @game
+    lda #100
+    bne @icon
+@game:
     jsr badge
+@icon:
     ldy #0
     sta (outptr),y
-    ldx #0
-    stx i
-    ldy #2
-@char:
-    lda record,x
-    cmp #' '
-    beq @space
-    lda i
-    beq @letter
-    iny
-    lda #0
-    sta i
-@letter:
-    cpy #26
-    bcs @truncate
-    lda record,x
+    ldy #25
+:   lda record+480-2,y
     sta (outptr),y
-    iny
-    txa
-    and #15
-    cmp #15
-    bne @next
-@space:
-    ; The screen was cleared to spaces. Advance when another word appears.
-    lda #1
-    sta i
-@next:
-    inx
-    cpx #64
-    bne @char
-    rts
-@truncate:
-    lda #'.'
-    ldy #23
-    sta (outptr),y
-    iny
-    sta (outptr),y
-    iny
-    sta (outptr),y
-@done:
+    dey
+    cpy #1
+    bne :-
     rts
 
 result_number:
@@ -800,6 +816,13 @@ send_result:
     rts
 
 empty:
+    lda tab
+    cmp #BROWSE
+    bne empty_favs
+    put 7,13,"NO MATCHING GAMES"
+    put 2,27,"B BACK"
+    rts
+empty_favs:
     stamp 15,10,114
     put 9,13,"NO FAVOURITES"
     put 3,16,"PRESS SELECT ON A GAME"
